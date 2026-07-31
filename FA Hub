@@ -1,0 +1,230 @@
+local Players = game:GetService("Players")
+local RunService = game:GetService("RunService")
+local TeleportService = game:GetService("TeleportService")
+local Debris = game:GetService("Debris")
+
+local LocalPlayer = Players.LocalPlayer
+local Camera = workspace.CurrentCamera
+
+-- ========================================================
+-- 1. ฟังก์ชันดึงรายชื่อผู้เล่นในเซิร์ฟเวอร์ (อัปเดตเรียลไทม์)
+-- ========================================================
+local function GetActivePlayers()
+	local playerList = {}
+	for _, player in pairs(Players:GetPlayers()) do
+		table.insert(playerList, player.Name)
+	end
+	return playerList
+end
+
+-- ระบบ Teleport ไปหาผู้เล่น
+local function TPToPlayer(targetName)
+	for _, player in pairs(Players:GetPlayers()) do
+		-- ค้นหาชื่อเต็มหรือชื่อย่อ
+		if string.sub(string.lower(player.Name), 1, #targetName) == string.lower(targetName) then
+			if player.Character and player.Character:FindFirstChild("HumanoidRootPart") then
+				if LocalPlayer.Character and LocalPlayer.Character:FindFirstChild("HumanoidRootPart") then
+					LocalPlayer.Character.HumanoidRootPart.CFrame = player.Character.HumanoidRootPart.CFrame
+				end
+			end
+			break
+		end
+	end
+end
+
+-- ========================================================
+-- 2. ฟังก์ชันวิ่งเร็ว (สูงสุด 900)
+-- ========================================================
+local function SetWalkSpeed(value)
+	local speed = tonumber(value) or 16
+	speed = math.clamp(speed, 0, 900) -- ล็อกไว้ไม่เกิน 900
+	if LocalPlayer.Character and LocalPlayer.Character:FindFirstChild("Humanoid") then
+		LocalPlayer.Character.Humanoid.WalkSpeed = speed
+	end
+end
+
+-- ========================================================
+-- 3. ฟังก์ชันกระโดดสูง (สูงสุด 300)
+-- ========================================================
+local function SetJumpPower(value)
+	local power = tonumber(value) or 50
+	power = math.clamp(power, 0, 300) -- ล็อกไว้ไม่เกิน 300
+	if LocalPlayer.Character and LocalPlayer.Character:FindFirstChild("Humanoid") then
+		LocalPlayer.Character.Humanoid.UseJumpPower = true
+		LocalPlayer.Character.Humanoid.JumpPower = power
+	end
+end
+
+-- ========================================================
+-- 4. ฟังก์ชันล่องหน (วาร์ปตัวไปไกลลิบ 9,000,000M + ล็อกกล้อง)
+-- ========================================================
+local isInvisible = false
+local originalCFrame = nil
+
+local function ToggleInvisibility(enable)
+	local char = LocalPlayer.Character
+	if not char or not char:FindFirstChild("HumanoidRootPart") then return end
+	
+	local hrp = char.HumanoidRootPart
+	isInvisible = enable
+
+	if isInvisible then
+		originalCFrame = hrp.CFrame
+		
+		-- ค้างมุมกล้องไว้จุดเดิม และขยับมองรอบๆ ได้
+		Camera.CameraType = Enum.CameraType.Scriptable
+		Camera.CFrame = originalCFrame
+
+		-- ย้ายตัวจริงไปขอบแมพ/บนฟ้า 9,000,000 เมตร
+		hrp.CFrame = CFrame.new(0, 9000000, 0)
+		hrp.Anchored = true
+		
+		-- อมตะ กันดาเมจ
+		if char:FindFirstChild("Humanoid") then
+			char.Humanoid.MaxHealth = math.huge
+			char.Humanoid.Health = math.huge
+		end
+	else
+		-- ดึงตัวกลับมาจุดเดิม คืนค่ากล้องปกติ
+		hrp.Anchored = false
+		hrp.CFrame = originalCFrame
+		Camera.CameraType = Enum.CameraType.Custom
+		
+		if char:FindFirstChild("Humanoid") then
+			char.Humanoid.MaxHealth = 100
+			char.Humanoid.Health = 100
+		end
+	end
+end
+
+-- ========================================================
+-- 5. ระบบจัดการเพลง
+-- ========================================================
+local bgmSound = Instance.new("Sound")
+bgmSound.Name = "CustomBGM"
+bgmSound.Parent = workspace
+bgmSound.Looped = true
+
+local function PlayMusic(assetId)
+	bgmSound.SoundId = "rbxassetid://" .. tostring(assetId)
+	bgmSound:Play()
+end
+
+local function StopMusic()
+	bgmSound:Stop()
+end
+
+local function SetVolume(volumeValue)
+	bgmSound.Volume = math.clamp(tonumber(volumeValue) or 1, 0, 10)
+end
+
+-- ========================================================
+-- 6. ฟังก์ชันรีเซ็ท (ตายทันที ไม่มีอะไรป้องกันได้)
+-- ========================================================
+local function InstantKill()
+	if LocalPlayer.Character then
+		LocalPlayer.Character:BreakJoints()
+		if LocalPlayer.Character:FindFirstChild("Humanoid") then
+			LocalPlayer.Character.Humanoid.Health = 0
+		end
+	end
+end
+
+-- ========================================================
+-- 7. ระบบดีดผู้เล่นคนอื่น (Fling by Touch)
+-- ========================================================
+local pushEnabled = false
+
+local function TogglePushPlayers(enable)
+	pushEnabled = enable
+end
+
+RunService.Stepped:Connect(function()
+	if not pushEnabled then return end
+	local char = LocalPlayer.Character
+	if char and char:FindFirstChild("HumanoidRootPart") then
+		for _, otherPlayer in pairs(Players:GetPlayers()) do
+			if otherPlayer ~= LocalPlayer and otherPlayer.Character and otherPlayer.Character:FindFirstChild("HumanoidRootPart") then
+				local myHRP = char.HumanoidRootPart
+				local targetHRP = otherPlayer.Character.HumanoidRootPart
+				
+				-- ถ้าเดินไปชนตัวคนอื่น จะส่งแรงผลักมหาศาลไปสุดขอบแมพ
+				if (myHRP.Position - targetHRP.Position).Magnitude < 5 then
+					local bodyVelocity = Instance.new("BodyVelocity")
+					bodyVelocity.Velocity = (targetHRP.Position - myHRP.Position).Unit * 10000 + Vector3.new(0, 5000, 0)
+					bodyVelocity.MaxForce = Vector3.new(math.huge, math.huge, math.huge)
+					bodyVelocity.Parent = targetHRP
+					
+					Debris:AddItem(bodyVelocity, 0.2)
+				end
+			end
+		end
+	end
+end)
+
+-- ========================================================
+-- 8. ระบบบิน (Fly / Unfly)
+-- ========================================================
+local isFlying = false
+local flyBodyVel, flyBodyGyro
+local flyConnection
+
+local function StartFly()
+	local char = LocalPlayer.Character
+	if not char or not char:FindFirstChild("HumanoidRootPart") then return end
+	local hrp = char.HumanoidRootPart
+
+	if isFlying then return end
+	isFlying = true
+
+	flyBodyVel = Instance.new("BodyVelocity", hrp)
+	flyBodyVel.MaxForce = Vector3.new(math.huge, math.huge, math.huge)
+	
+	flyBodyGyro = Instance.new("BodyGyro", hrp)
+	flyBodyGyro.MaxTorque = Vector3.new(math.huge, math.huge, math.huge)
+
+	flyConnection = RunService.RenderStepped:Connect(function()
+		if isFlying and hrp then
+			flyBodyGyro.CFrame = Camera.CFrame
+			flyBodyVel.Velocity = Camera.CFrame.LookVector * 100
+		end
+	end)
+end
+
+local function StopFly()
+	isFlying = false
+	if flyConnection then flyConnection:Disconnect() end
+	if flyBodyVel then flyBodyVel:Destroy() end
+	if flyBodyGyro then flyBodyGyro:Destroy() end
+end
+
+-- ========================================================
+-- 9. ระบบรวมคำสั่งในแชท (Chat Commands Integrations)
+-- ========================================================
+LocalPlayer.Chatted:Connect(function(message)
+	local args = string.split(message, " ")
+	local cmd = args[1]
+
+	-- 1. /tp name (เช่น /tp npc)
+	if cmd == "/tp" and args[2] then
+		TPToPlayer(args[2])
+
+	-- 2. fly name / /unfly name (เช่น fly npc / /unfly npc)
+	elseif cmd == "fly" or cmd == "/fly" then
+		if args[2] and string.lower(args[2]) == string.lower(LocalPlayer.Name) then
+			StartFly()
+		end
+	elseif cmd == "/unfly" then
+		if args[2] and string.lower(args[2]) == string.lower(LocalPlayer.Name) then
+			StopFly()
+		end
+
+	-- 3. !RJ (Rejoin เข้าเซิร์ฟเดิม)
+	elseif cmd == "!RJ" or cmd == "!rj" then
+		if #Players:GetPlayers() <= 1 then
+			TeleportService:Teleport(game.PlaceId, LocalPlayer)
+		else
+			TeleportService:TeleportToPlaceInstance(game.PlaceId, game.JobId, LocalPlayer)
+		end
+	end
+end)
